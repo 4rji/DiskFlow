@@ -107,7 +107,7 @@ func run(ctx context.Context, args []string) error {
 		c := benchmark.Default()
 		f.StringVar(&c.Target, "target", "", "directory, URL or @profile")
 		f.StringVar(&c.Mode, "mode", c.Mode, "sequential, random, mixed, sustained, concurrent, small-files")
-		f.StringVar(&c.Pattern, "direction", c.Pattern, "read or write")
+		f.StringVar(&c.Pattern, "direction", c.Pattern, "read, write or write-read (sequential full-file passes)")
 		sz := f.String("size", "100MB", "total working set")
 		bl := f.String("block-size", "1MB", "I/O request size")
 		dur := f.Duration("duration", 0, "active time per iteration")

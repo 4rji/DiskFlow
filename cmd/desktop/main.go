@@ -11,11 +11,14 @@ import (
 	"diskflow/internal/discovery"
 	"diskflow/internal/reports"
 	"diskflow/internal/service"
+	"diskflow/internal/transport"
+	_ "embed"
 	"errors"
 	"fmt"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
 	wr "github.com/wailsapp/wails/v2/pkg/runtime"
 	"io/fs"
 	"log"
@@ -23,6 +26,9 @@ import (
 	"sync"
 	"time"
 )
+
+//go:embed build/appicon.png
+var appIcon []byte
 
 type App struct {
 	ctx    context.Context
@@ -36,6 +42,7 @@ type App struct {
 func (a *App) Devices() ([]discovery.Device, error)                   { return discovery.List(a.ctx) }
 func (a *App) History() ([]benchmark.Result, error)                   { return a.db.History() }
 func (a *App) Session(id int64) (benchmark.Result, error)             { return a.db.Get(id) }
+func (a *App) CheckHost(target string) error                          { return transport.CheckHost(a.ctx, target) }
 func (a *App) DetectedHosts() []connections.Profile                   { return discovery.SSHProfiles() }
 func (a *App) Profiles() ([]connections.Profile, error)               { return a.db.Profiles() }
 func (a *App) SaveProfile(p connections.Profile, secret string) error { return a.db.Add(p, secret) }
@@ -118,7 +125,7 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	e = wails.Run(&options.App{Title: "Disk Flow", Width: 1370, Height: 890, MinWidth: 920, MinHeight: 620, BackgroundColour: options.NewRGB(13, 16, 22), AssetServer: &assetserver.Options{Assets: assets}, OnStartup: func(ctx context.Context) { app.ctx = ctx }, OnBeforeClose: func(ctx context.Context) bool {
+	e = wails.Run(&options.App{Title: "Disk Flow", Linux: &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever}, Width: 1370, Height: 890, MinWidth: 920, MinHeight: 620, BackgroundColour: options.NewRGB(13, 16, 22), AssetServer: &assetserver.Options{Assets: assets}, OnStartup: func(ctx context.Context) { app.ctx = ctx }, OnBeforeClose: func(ctx context.Context) bool {
 		app.mu.Lock()
 		if app.cancel == nil {
 			app.mu.Unlock()

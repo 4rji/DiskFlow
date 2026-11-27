@@ -27,8 +27,12 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("unknown workload %q", c.Mode)
 	}
-	if c.Pattern != "read" && c.Pattern != "write" {
-		return fmt.Errorf("direction must be read or write")
+	if c.Pattern == "write-read" {
+		if c.Mode != "sequential" || c.Seconds != 0 {
+			return fmt.Errorf("write then read requires sequential, full-file passes")
+		}
+	} else if c.Pattern != "read" && c.Pattern != "write" {
+		return fmt.Errorf("choose read, write or write-read")
 	}
 	if c.Queue != 1 {
 		return fmt.Errorf("these synchronous transports support queue depth 1 per worker")
@@ -53,10 +57,14 @@ func (c Config) Validate() error {
 func (c Config) blocks() int64 { return (c.Size + c.Block - 1) / c.Block }
 
 type Sample struct {
+	Phase                                         string   `json:"Phase,omitempty"`
+	FinishedWrite                                 *float64 `json:"FinishedWrite,omitempty"`
 	Seconds, Read, Write, IOPS, Latency, Progress float64
 	CPU, Memory, Network, Temperature             *float64
 }
 type Summary struct {
+	WriteSeconds                                              float64 `json:"WriteSeconds,omitempty"`
+	ReadSeconds                                               float64 `json:"ReadSeconds,omitempty"`
 	ReadBytes, WriteBytes, Ops                                int64
 	Seconds, Read, Write, IOPS, Min, Mean, Max, P50, P95, P99 float64
 }

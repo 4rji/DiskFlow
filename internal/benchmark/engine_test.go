@@ -116,3 +116,76 @@ func TestDirectAligned(t *testing.T) {
 		t.Fatal("unaligned direct accepted")
 	}
 }
+
+func TestWriteThenReadUsesSeparatePhaseTimes(t *testing.T) {
+	dir := t.TempDir()
+	c := Default()
+	c.Pattern = "write-read"
+	c.Size = 4 << 20
+	c.Block = 64 << 10
+	c.Threads = 2
+	c.Iterations = 2
+	c.Verify = true
+	c.Direct = true
+	r, err := (Runner{}).Run(t.Context(), transport.Local(dir), c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := r.Summary
+	if !r.Verified || s.WriteBytes != c.Size*2 || s.ReadBytes != s.WriteBytes || s.Ops != int64(4)*c.blocks() {
+		t.Fatalf("unexpected totals %+v", s)
+	}
+	if s.WriteSeconds <= 0 || s.ReadSeconds <= 0 || s.Seconds != s.ReadSeconds+s.WriteSeconds || s.Write != float64(s.WriteBytes)/1048576/s.WriteSeconds || s.Read != float64(s.ReadBytes)/1048576/s.ReadSeconds {
+		t.Fatalf("wrong phase denominator %+v", s)
+	}
+	var reading bool
+	var progress float64
+	for _, v := range r.Samples {
+		if v.Progress < progress {
+			t.Fatal("progress went backwards")
+		}
+		progress = v.Progress
+		switch v.Phase {
+		case "write":
+			if reading || v.Read != 0 || v.Progress > .5 {
+				t.Fatal(v)
+			}
+		case "read":
+			reading = true
+			if v.Write != 0 || v.Progress < .5 || v.FinishedWrite == nil || *v.FinishedWrite != s.Write {
+				t.Fatal(v)
+			}
+		default:
+			t.Fatal("missing phase")
+		}
+	}
+	if !reading || progress != 1 {
+		t.Fatal("missing final reading")
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 0 {
+		t.Fatal("cleanup", err)
+	}
+}
+
+func TestCancelBetweenWriteAndRead(t *testing.T) {
+	c := Default()
+	c.Pattern = "write-read"
+	c.Size = 1 << 20
+	c.Block = 4096
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	dir := t.TempDir()
+	r, err := (Runner{}).Run(ctx, transport.Local(dir), c, func(v *Sample) {
+		if v.Phase == "write" && v.Progress == .5 {
+			cancel()
+		}
+	})
+	if !errors.Is(err, context.Canceled) || r.Summary.ReadBytes != 0 || r.Status != "cancelled" {
+		t.Fatal(r.Status, err, r.Summary)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 0 {
+		t.Fatal("cancel cleanup", err)
+	}
+}

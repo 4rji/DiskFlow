@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>Disk Flow</title>
+  <defs>
+    <linearGradient id="tile" x2=".8" y2="1">
+      <stop stop-color="#364a43"/><stop offset=".48" stop-color="#1c2c28"/><stop offset="1" stop-color="#0e1818"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".5" y2="1">
+      <stop stop-color="#718675"/><stop offset=".5" stop-color="#31463e"/><stop offset="1" stop-color="#20302a"/>
+    </linearGradient>
+    <linearGradient id="lid" x2=".95" y2="1">
+      <stop stop-color="#efffd1"/><stop offset=".48" stop-color="#b2ee88"/><stop offset="1" stop-color="#79d9ad"/>
+    </linearGradient>
+    <linearGradient id="front" x2="1" y2=".2">
+      <stop stop-color="#38564c"/><stop offset=".5" stop-color="#64957b"/><stop offset="1" stop-color="#27483f"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="15" width="228" height="228" rx="52" fill="url(#tile)" stroke="url(#edge)" stroke-width="2"/>
+  <path d="m53 150 74-41 77 41v15q0 5-5 8l-65 36q-6 4-12 0l-64-36q-5-3-5-8z" fill="url(#front)"/>
+  <path d="m57 145 65-36q6-3 12 0l65 36q9 5 0 10l-65 36q-6 3-12 0l-65-36q-9-5 0-10z" fill="#68917b" stroke="#a5c6a1" stroke-width="1.5"/>
+  <path d="m53 112 75-41 76 41v19q0 5-5 8l-65 36q-6 4-12 0l-64-36q-5-3-5-8z" fill="url(#front)"/>
+  <path d="m57 106 65-36q6-3 12 0l65 36q9 5 0 10l-65 36q-6 3-12 0l-65-36q-9-5 0-10z" fill="url(#lid)" stroke="#d4ffc0" stroke-width="1.5"/>
+  <path d="m83 113 24-13 14 8 17-30 3 32 24-13" fill="none" stroke="#234738" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m165 147 14-8m-14 43 14-8" fill="none" stroke="#ccffa6" stroke-width="3.5" stroke-linecap="round"/>
+</svg>

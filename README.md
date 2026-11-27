@@ -12,14 +12,14 @@ Use the Go version in `go.mod`, Node.js 24.12 or newer, npm, and Wails CLI v2.13
 go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
 make cli
 ./bin/diskflow devices list
-make desktop
+./rebuild.sh
 ```
 
-The macOS bundle is `cmd/desktop/build/bin/Disk Flow.app`. Linux produces a desktop executable in the same directory. On macOS, `make desktop WAILS_FLAGS='-platform darwin/universal'` builds a combined Apple Silicon and Intel app. The local macOS build uses ad hoc signing.
+The script asks which build you want. On macOS, choose universal (default), Apple Silicon or Intel. On Linux, choose AMD64 or ARM64. Building for another Linux architecture requires the matching C compiler and GTK/WebKit development libraries. After a successful build, enter `s` to launch it or press Enter to finish. The macOS bundle is `cmd/desktop/build/bin/Disk Flow.app`.
 
 ## First measurement
 
-Open Benchmark Studio, choose a writable directory and select the workload. Live Performance displays incoming samples. History & Reports opens individual sessions and exports JSON, CSV or HTML. Comparison Lab overlays selected sessions and links chart pointers by elapsed time.
+Open Benchmark Studio, choose a writable directory and click **Run default test**. Disk Flow writes one 1 GiB temporary file sequentially in 4 MiB blocks, flushes it, then reads it back with OS cache bypass enabled. Each rate uses its own phase duration. The write rate includes the final flush. Device or server caches can still affect the result. **Customize settings** opens the individual controls. Live Performance displays incoming samples. History & Reports opens individual sessions and exports JSON, CSV or HTML. Comparison Lab overlays selected sessions and links chart pointers by elapsed time.
 
 ```sh
 ./bin/diskflow bench --target "$HOME" --size 100MB --block-size 1MB --verify
@@ -47,7 +47,7 @@ Use `--json` on list, history, compare and benchmark commands. Progress goes to 
 | `ssh://user@server/data` | Disk benchmark executed on the remote machine | Matching Disk Flow CLI in the remote noninteractive shell's PATH |
 | `iperf3://server:5201` | Network throughput | Local iperf3 client and an iperf3 server |
 
-Use Connection Manager to save profiles. Concrete host entries in the main OpenSSH config appear as suggestions. Edit the remote directory before saving. Connection discovery reads configuration locally. It does not probe servers for reachability. Proxies, jump hosts, wildcard expansion and OpenSSH Include processing are outside the native SSH profile model.
+Use Connection Manager to save profiles and search configured hosts and profiles by name or address. **Comprobar** makes one TCP connection to the selected remote service and displays the result with a timestamp. Searching and opening the manager do not initiate checks. Concrete host entries in the main OpenSSH config appear as suggestions. Edit the remote directory before saving. Connection discovery reads configuration locally. It does not probe servers for reachability. Proxies, jump hosts, wildcard expansion and OpenSSH Include processing are outside the native SSH profile model.
 
 ```sh
 diskflow connections discover

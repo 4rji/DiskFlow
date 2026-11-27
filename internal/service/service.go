@@ -173,7 +173,7 @@ func runSSH(ctx context.Context, u *url.URL, p connections.Profile, c benchmark.
 	return result, nil
 }
 func iperf(ctx context.Context, u *url.URL, r *benchmark.Result, emit func(*benchmark.Sample)) error {
-	if r.Config.Direct || r.Config.Durable || r.Config.Verify || r.Config.Compressible || r.Config.Mode != "sequential" || r.Config.Iterations != 1 {
+	if r.Config.Pattern == "write-read" || r.Config.Direct || r.Config.Durable || r.Config.Verify || r.Config.Compressible || r.Config.Mode != "sequential" || r.Config.Iterations != 1 {
 		return fmt.Errorf("iperf3 accepts network stream count, direction and duration; storage workload options are unsupported")
 	}
 	if r.Config.Seconds != float64(int(r.Config.Seconds)) {

@@ -267,8 +267,44 @@ func (r Runner) Run(ctx context.Context, store filesystem.Storage, c Config, emi
 	if gate == nil {
 		gate = &Gate{}
 	}
+	var totals counters
+	directions := []string{c.Pattern}
+	if c.Pattern == "write-read" {
+		directions = []string{"write", "read"}
+	}
+	for _, direction := range directions {
+		if err = ctx.Err(); err != nil {
+			return
+		}
+		if err = measurePhase(ctx, workers, gate, &totals, &res, direction, emit); err != nil {
+			return
+		}
+	}
+	if err == nil && c.Verify {
+		err = parallel(ctx, workers, func(ctx context.Context, w *worker) error {
+			for j := int64(0); j < w.count; j++ {
+				if e := ctx.Err(); e != nil {
+					return e
+				}
+				if e := w.op(j, true, true, nil); e != nil {
+					return e
+				}
+			}
+			return nil
+		})
+		res.Verified = err == nil
+	}
+	return
+}
+
+// measurePhase keeps one wall clock per pass direction and one latency histogram
+// across the run. Both phases operate on the same exclusively owned files.
+func measurePhase(ctx context.Context, workers []*worker, gate *Gate, m *counters, res *Result, direction string, emit func(*Sample)) error {
+	c := res.Config
+	var err error
 	start := gate.clock()
-	var m counters
+	before := res.Summary
+	paired := c.Pattern == "write-read"
 	type completion struct {
 		elapsed float64
 		err     error
@@ -293,13 +329,19 @@ func (r Runner) Run(ctx context.Context, store filesystem.Storage, c Config, emi
 					if c.Mode == "random" || c.Mode == "mixed" {
 						j = rand.Int64N(w.count)
 					}
-					reading := c.Pattern == "read"
+					reading := direction == "read"
 					if c.Mode == "mixed" {
 						reading = rand.IntN(100) < c.ReadPercent
 					}
-					if e := w.op(j, reading, false, &m); e != nil {
+					if e := w.op(j, reading, false, m); e != nil {
 						return e
 					}
+				}
+			}
+			// Count the final flush in write throughput before any worker starts reading.
+			if paired && direction == "write" {
+				if err := w.file.Sync(); err != nil {
+					return fmt.Errorf("flush before read: %w", err)
 				}
 			}
 			return nil
@@ -308,22 +350,41 @@ func (r Runner) Run(ctx context.Context, store filesystem.Storage, c Config, emi
 	}()
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
-	var last Summary
+	last := before
 	sample := func(final bool, elapsed float64) {
-		s := m.snapshot(elapsed)
+		s := m.snapshot(before.Seconds + elapsed)
+		if paired && elapsed > 0 {
+			if direction == "write" {
+				s.WriteSeconds = elapsed
+				s.Write = float64(s.WriteBytes) / 1048576 / elapsed
+			} else {
+				s.WriteSeconds = before.WriteSeconds
+				s.Write = before.Write
+				s.ReadSeconds = elapsed
+				s.Read = float64(s.ReadBytes) / 1048576 / elapsed
+			}
+		}
 		res.Summary = s
 		dt := s.Seconds - last.Seconds
 		if dt <= 0 {
 			return
 		}
-		progress := float64(s.Ops) / float64(c.blocks()*int64(c.Iterations))
+		progress := float64(s.Ops-before.Ops) / (float64(c.blocks()) * float64(c.Iterations))
 		if c.Seconds > 0 {
-			progress = s.Seconds / (c.Seconds * float64(c.Iterations))
+			progress = elapsed / (c.Seconds * float64(c.Iterations))
 		}
 		if final && err == nil {
 			progress = 1
 		}
 		v := Sample{Seconds: s.Seconds, Read: float64(s.ReadBytes-last.ReadBytes) / 1048576 / dt, Write: float64(s.WriteBytes-last.WriteBytes) / 1048576 / dt, IOPS: float64(s.Ops-last.Ops) / dt, Progress: min(1, progress)}
+		if paired {
+			v.Phase = direction
+			v.Progress *= 0.5
+			if direction == "read" {
+				v.Progress += 0.5
+				v.FinishedWrite = &before.Write
+			}
+		}
 		if ops := s.Ops - last.Ops; ops > 0 {
 			v.Latency = (s.Mean*float64(s.Ops) - last.Mean*float64(last.Ops)) / float64(ops)
 		}
@@ -348,19 +409,5 @@ loop:
 			sample(false, gate.clock().Sub(start).Seconds())
 		}
 	}
-	if err == nil && c.Verify {
-		err = parallel(ctx, workers, func(ctx context.Context, w *worker) error {
-			for j := int64(0); j < w.count; j++ {
-				if e := ctx.Err(); e != nil {
-					return e
-				}
-				if e := w.op(j, true, true, nil); e != nil {
-					return e
-				}
-			}
-			return nil
-		})
-		res.Verified = err == nil
-	}
-	return
+	return err
 }

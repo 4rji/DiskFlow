@@ -24,6 +24,7 @@ import {
   Plus,
   RefreshCw,
   Server,
+  Search,
   SlidersHorizontal,
   Square,
   Terminal,
@@ -52,6 +53,11 @@ const nav = [
   ["Connection Manager", Network],
   ["History & Reports", History],
 ] as const;
+type HostCheck = {
+  state: "checking" | "online" | "offline";
+  time?: string;
+  error?: string;
+};
 type Page = (typeof nav)[number][0];
 const descriptions: Record<Page, string> = {
   "Mission Control": "Storage, connections and benchmark activity at a glance.",
@@ -104,9 +110,12 @@ function App() {
     [devices, setDevices] = useState<Device[]>([]),
     [profiles, setProfiles] = useState<Profile[]>([]),
     [hosts, setHosts] = useState<Profile[]>([]),
+    [hostSearch, setHostSearch] = useState(""),
+    [hostChecks, setHostChecks] = useState<Record<string, HostCheck>>({}),
     [history, setHistory] = useState<Session[]>([]),
     [last, setLast] = useState<Session | null>(null),
     [cfg, setConfig] = useState(defaults),
+    [runningConfig, setRunningConfig] = useState(defaults),
     [busy, setBusy] = useState(false),
     [paused, setPaused] = useState(false),
     [samples, setSamples] = useState<Sample[]>([]),
@@ -190,33 +199,102 @@ function App() {
     setDetail(null);
     setError("");
   };
-  const start = () =>
+  const start = (config: typeof defaults) =>
     act(async () => {
       setSamples([]);
+      setRunningConfig(config);
       setInspection(null);
       setBusy(true);
       setPaused(false);
       go("Live Performance");
       try {
-        await api().Start(cfg);
+        await api().Start(config);
       } catch (e) {
         setBusy(false);
         throw e;
       }
     });
-  const shown = busy ? samples : inspection?.Samples || last?.Samples || [];
+  const recorded = inspection ?? last;
+  const displayedConfig = busy ? runningConfig : recorded?.Config;
+  const shown = busy ? samples : (recorded?.Samples ?? []);
   const latest = shown.at(-1);
   const traffic = (data: Sample[]): Line[] => [
     { name: "Read", key: "Read", color: colors[1], samples: data },
     { name: "Write", key: "Write", color: colors[0], samples: data },
   ];
-  const targetURL = cfg.Target.startsWith("@")
-    ? profiles.find((p) => "@" + p.Name === cfg.Target)?.Target || ""
-    : cfg.Target;
+  const targetURL = runningConfig.Target.startsWith("@")
+    ? profiles.find((p) => "@" + p.Name === runningConfig.Target)?.Target || ""
+    : runningConfig.Target;
   const pauseOK = !/^(ssh|iperf3):/.test(targetURL);
   const networkOnly = busy
     ? targetURL.startsWith("iperf3:")
-    : (inspection || last)?.Scope === "network only";
+    : recorded?.Scope === "network only";
+  const paired = displayedConfig?.Pattern === "write-read";
+  const direction = paired
+    ? busy
+      ? latest?.Phase === "read"
+        ? "Reading · pass 2 of 2"
+        : "Writing · pass 1 of 2"
+      : "Write then read"
+    : displayedConfig?.Mode === "mixed"
+      ? `Mixed · ${displayedConfig.ReadPercent}% read / ${100 - displayedConfig.ReadPercent}% write`
+      : displayedConfig?.Pattern === "read"
+        ? "Read only"
+        : "Write only";
+  const rate = busy ? latest : shown.length ? recorded?.Summary : undefined;
+  const query = hostSearch.trim().toLowerCase();
+  const matchesHost = (p: Profile) =>
+    p.Name.toLowerCase().includes(query) ||
+    p.Target.toLowerCase().includes(query);
+  const filteredHosts = hosts.filter(matchesHost);
+  const filteredProfiles = profiles.filter(matchesHost);
+  async function checkHost(target: string) {
+    const update = (status: HostCheck) =>
+      setHostChecks((prev) => ({ ...prev, [target]: status }));
+    update({ state: "checking" });
+    try {
+      await api().CheckHost(target);
+      update({ state: "online", time: new Date().toLocaleTimeString() });
+    } catch (error) {
+      update({
+        state: "offline",
+        time: new Date().toLocaleTimeString(),
+        error: String(error),
+      });
+    }
+  }
+  function hostStatus(p: Profile) {
+    if (!/^(?:ssh|sftp|smb|iperf3):\/\//i.test(p.Target)) return null;
+    const status = hostChecks[p.Target];
+    const label = status
+      ? {
+          checking: "Comprobando…",
+          online: "En línea",
+          offline: "Sin conexión",
+        }[status.state]
+      : "Sin comprobar";
+    return (
+      <div className="host-check">
+        <span
+          role="status"
+          className={status?.state || "unchecked"}
+          title={status?.error}
+        >
+          <i />
+          {label}
+          {status?.time && <small>{status.time}</small>}
+        </span>
+        <button
+          type="button"
+          aria-label={`Comprobar ${p.Name}`}
+          disabled={status?.state === "checking"}
+          onClick={() => checkHost(p.Target)}
+        >
+          Comprobar
+        </button>
+      </div>
+    );
+  }
   function inventory() {
     return (
       <div className="panel">
@@ -489,7 +567,7 @@ function App() {
                   </h2>
                   <p>
                     {busy
-                      ? cfg.Target
+                      ? runningConfig.Target
                       : "Measure everything. Bottleneck nothing."}
                   </p>
                   <button
@@ -600,14 +678,29 @@ function App() {
                 <div>
                   <span className="eyebrow">
                     <i className="dot" />
-                    {busy ? (paused ? "PAUSED" : "RUNNING") : "SESSION MONITOR"}
-                  </span>
-                  <h2>
                     {busy
-                      ? cfg.Target
-                      : (inspection || last)?.Config.Target ||
-                        "Awaiting a benchmark"}
-                  </h2>
+                      ? paused
+                        ? "PAUSED"
+                        : "RUNNING"
+                      : recorded
+                        ? `RECORDED · SESSION #${recorded.ID} · ${recorded.Status.toUpperCase()}`
+                        : "IDLE"}
+                  </span>
+                  <h2>{displayedConfig?.Target || "Awaiting a benchmark"}</h2>
+                  {displayedConfig && (
+                    <p className="measurement-detail">
+                      {direction} ·{" "}
+                      {busy
+                        ? networkOnly
+                          ? "iperf3 reports after the test"
+                          : paused
+                            ? "Last live sample"
+                            : "Live benchmark throughput"
+                        : paired
+                          ? "Average for each pass"
+                          : "Session averages"}
+                    </p>
+                  )}
                 </div>
                 <div className="actions">
                   {busy ? (
@@ -641,12 +734,26 @@ function App() {
               </div>
               <div className="stats">
                 {[
-                  [ArrowDownLeft, "Read", latest?.Read, "MiB/s"],
-                  [ArrowUpRight, "Write", latest?.Write, "MiB/s"],
+                  [
+                    ArrowDownLeft,
+                    "Read",
+                    busy && paired && latest?.Phase !== "read"
+                      ? undefined
+                      : rate?.Read,
+                    "MiB/s",
+                  ],
+                  [
+                    ArrowUpRight,
+                    busy && latest?.FinishedWrite != null
+                      ? "Write average"
+                      : "Write",
+                    busy ? (latest?.FinishedWrite ?? rate?.Write) : rate?.Write,
+                    "MiB/s",
+                  ],
                   [
                     Zap,
                     "Operations",
-                    networkOnly ? undefined : latest?.IOPS,
+                    networkOnly ? undefined : rate?.IOPS,
                     "IOPS",
                   ],
                   [
@@ -766,33 +873,22 @@ function App() {
           )}
           {page === "Connection Manager" && (
             <>
-              {hosts.length > 0 && (
-                <div className="panel">
-                  <div className="sectiontitle">
-                    <h2>
-                      <Network />
-                      Configured SSH hosts
-                    </h2>
-                  </div>
-                  {hosts.map((h, i) => (
-                    <div key={i} className="device">
-                      <Server size={17} />
-                      <span className="devname">
-                        <strong>{h.Name}</strong>
-                        <small>{h.Target}</small>
-                      </span>
-                      <button
-                        onClick={() => {
-                          setProfile(h);
-                          setShowForm(true);
-                        }}
-                      >
-                        Create profile
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div className="host-search">
+                <label>
+                  <Search size={17} />
+                  <input
+                    type="search"
+                    aria-label="Buscar hosts y perfiles"
+                    placeholder="Buscar por nombre, host, dirección o protocolo…"
+                    value={hostSearch}
+                    onChange={(event) => setHostSearch(event.target.value)}
+                  />
+                </label>
+                <small>
+                  Comprobar abre una conexión al puerto del servicio. El color y
+                  la hora corresponden a la última comprobación manual.
+                </small>
+              </div>
               {showForm && (
                 <form
                   className="panel form"
@@ -858,26 +954,61 @@ function App() {
                   </div>
                 </form>
               )}
+              {hosts.length > 0 && (
+                <div className="panel">
+                  <div className="sectiontitle">
+                    <h2>
+                      <Network />
+                      Configured SSH hosts
+                    </h2>
+                  </div>
+                  {query && !filteredHosts.length && (
+                    <p className="empty">Ningún host coincide.</p>
+                  )}
+                  {filteredHosts.map((h, i) => (
+                    <div key={i} className="device">
+                      <Server size={17} />
+                      <span className="devname">
+                        <strong>{h.Name}</strong>
+                        <small>{h.Target}</small>
+                      </span>
+                      {hostStatus(h)}
+                      <button
+                        onClick={() => {
+                          setProfile(h);
+                          setShowForm(true);
+                        }}
+                      >
+                        Create profile
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="panel">
                 <div className="sectiontitle">
                   <h2>
                     <Server />
                     Saved profiles
                   </h2>
-                  <span className="count">{profiles.length}</span>
+                  <span className="count">{filteredProfiles.length}</span>
                 </div>
                 {!profiles.length && (
                   <p className="empty">
                     Add a local directory, mounted share or remote endpoint.
                   </p>
                 )}
-                {profiles.map((p) => (
+                {query && profiles.length > 0 && !filteredProfiles.length && (
+                  <p className="empty">Ningún perfil coincide.</p>
+                )}
+                {filteredProfiles.map((p) => (
                   <div className="device" key={p.Name}>
                     <Network size={20} />
                     <span className="devname">
                       <strong>{p.Name}</strong>
                       <small>{p.Target}</small>
                     </span>
+                    {hostStatus(p)}
                     <button
                       title="Use profile"
                       onClick={() => {

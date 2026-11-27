@@ -606,6 +606,38 @@ td small {
   font-size: 12px;
   color: #b8c2c2;
 }
+.preset-field {
+  min-width: 0;
+  align-self: start;
+  font-size: 12px;
+  color: #b8c2c2;
+}
+.preset-field legend {
+  margin-bottom: 7px;
+  font-weight: 550;
+}
+.preset-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.preset-options button {
+  padding: 7px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.preset-options button[aria-pressed="true"] {
+  background: #293e2a;
+  border-color: #91b972;
+  color: var(--lime);
+}
+.preset-field input {
+  margin-top: 8px;
+}
+.runbar .measurement-detail {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
 .field > span {
   font-weight: 550;
 }
@@ -834,4 +866,70 @@ td strong {
   *:after {
     animation: none !important;
   }
+}
+.field-help {
+  display: block;
+  margin-top: 5px;
+  color: #a4afad;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.default-description {
+  margin: 22px 0;
+  max-width: 75ch;
+  color: #bdc9c1;
+  line-height: 1.55;
+}
+.custom-fields {
+  margin-top: 20px;
+}
+.form .checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.form .checks label {
+  align-items: baseline;
+}
+.host-search {
+  margin-bottom: 18px;
+}
+.host-search label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.host-search small,
+.host-check small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.host-search small {
+  display: block;
+  margin: 7px 0 0 25px;
+}
+.host-check,
+.host-check [role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.host-check [role="status"] {
+  flex-wrap: wrap;
+  justify-content: end;
+  color: var(--muted);
+  font-size: 11px;
+}
+.host-check i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.host-check .online {
+  color: #abeb94;
+}
+.host-check .offline {
+  color: #ff999b;
 }

@@ -37,6 +37,8 @@ export type Profile = {
   HasSecret: boolean;
 };
 export type Sample = {
+  Phase?: "read" | "write";
+  FinishedWrite?: number;
   Seconds: number;
   Read: number;
   Write: number;
@@ -74,6 +76,7 @@ export interface API {
   Devices(): Promise<Device[]>;
   History(): Promise<Session[]>;
   Session(id: number): Promise<Session>;
+  CheckHost(target: string): Promise<void>;
   DetectedHosts(): Promise<Profile[] | null>;
   Profiles(): Promise<Profile[]>;
   SaveProfile(p: Profile, s: string): Promise<void>;
@@ -101,15 +104,15 @@ export const api = () => {
 export const defaults: Config = {
   Target: "",
   Mode: "sequential",
-  Pattern: "write",
-  Size: 100 * 1048576,
-  Block: 1048576,
+  Pattern: "write-read",
+  Size: 1024 ** 3,
+  Block: 4 * 1024 ** 2,
   Threads: 1,
   Queue: 1,
   Iterations: 1,
   ReadPercent: 50,
   Seconds: 0,
-  Direct: false,
+  Direct: true,
   Durable: false,
   Compressible: false,
   Verify: false,
