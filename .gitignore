@@ -1,0 +1,7 @@
+/bin/
+/frontend/dist/
+/frontend/node_modules/
+/cmd/desktop/build/bin/
+/cmd/desktop/frontend/
+/frontend/wailsjs/
+.DS_Store
