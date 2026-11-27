@@ -31,7 +31,10 @@ func Open() (*Store, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
-	_, e = db.Exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY, metadata TEXT NOT NULL, samples TEXT NOT NULL); CREATE TABLE IF NOT EXISTS profiles(name TEXT PRIMARY KEY, doc TEXT NOT NULL);`)
+	_, e = db.Exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
+		CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY, metadata TEXT NOT NULL, samples TEXT NOT NULL);
+		CREATE TABLE IF NOT EXISTS profiles(name TEXT PRIMARY KEY, doc TEXT NOT NULL);
+		CREATE TABLE IF NOT EXISTS session_watermark(singleton INTEGER PRIMARY KEY CHECK(singleton=1), last_id INTEGER NOT NULL);`)
 	if e != nil {
 		db.Close()
 		return nil, e
@@ -49,11 +52,44 @@ func (s *Store) Save(r *benchmark.Result) error {
 	if e != nil {
 		return e
 	}
-	v, e := s.Exec("INSERT INTO sessions(metadata,samples) VALUES(?,?)", string(data), string(samples))
+	// Existing databases use INTEGER PRIMARY KEY. Keep IDs in exported reports
+	// stable after deletion without rewriting the historical sample data.
+	v, e := s.Exec(`INSERT INTO sessions(id,metadata,samples)
+		SELECT 1 + max(coalesce((SELECT max(id) FROM sessions),0),
+			coalesce((SELECT last_id FROM session_watermark WHERE singleton=1),0)), ?, ?`, string(data), string(samples))
 	if e == nil {
 		r.ID, e = v.LastInsertId()
 	}
 	return e
+}
+
+// DeleteSessions deletes only the IDs the user confirmed, including their samples.
+func (s *Store) DeleteSessions(ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	for _, id := range ids {
+		if id < 1 {
+			return fmt.Errorf("invalid session ID %d", id)
+		}
+	}
+	values, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	tx, err := s.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`INSERT INTO session_watermark VALUES(1,(SELECT coalesce(max(id),0) FROM sessions))
+		ON CONFLICT(singleton) DO UPDATE SET last_id=max(last_id,excluded.last_id)`); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM sessions WHERE id IN (SELECT value FROM json_each(?))", string(values)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 func (s *Store) History() ([]benchmark.Result, error) {
 	rows, e := s.Query("SELECT id,metadata FROM sessions ORDER BY id DESC")
@@ -140,6 +176,24 @@ func (s *Store) Add(p connections.Profile, secret string) error {
 	}
 	return e
 }
+
+// UpdateSSHFiles changes only file references, preserving the keyring account.
+func (s *Store) UpdateSSHFiles(p connections.Profile) error {
+	u, err := connections.Parse(p.Target)
+	if err != nil || (u.Scheme != "ssh" && u.Scheme != "sftp") {
+		return fmt.Errorf("choose an SSH or SFTP profile")
+	}
+	result, err := s.Exec("UPDATE profiles SET doc=json_set(doc,'$.KeyFile',?,'$.KnownHosts',?) WHERE name=? AND json_extract(doc,'$.Target')=?", p.KeyFile, p.KnownHosts, p.Name, p.Target)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n != 1 {
+		return fmt.Errorf("profile changed or no longer exists")
+	}
+	return err
+}
+
 func (s *Store) DeleteProfile(name string) error {
 	tx, e := s.Begin()
 	if e != nil {

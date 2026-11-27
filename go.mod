@@ -6,6 +6,7 @@ require (
 	github.com/hirochachacha/go-smb2 v1.1.0
 	github.com/pkg/sftp v1.13.13
 	github.com/shirou/gopsutil/v4 v4.26.6
+	github.com/skeema/knownhosts v1.3.3
 	github.com/wailsapp/wails/v2 v2.13.0
 	github.com/zalando/go-keyring v0.2.6
 	golang.org/x/crypto v0.59.0

@@ -8,9 +8,6 @@ import (
 	"fmt"
 	smb "github.com/hirochachacha/go-smb2"
 	"github.com/pkg/sftp"
-	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/agent"
-	"golang.org/x/crypto/ssh/knownhosts"
 	"net"
 	"net/url"
 	"os"
@@ -34,62 +31,6 @@ func address(u *url.URL, port string) string {
 		port = u.Port()
 	}
 	return net.JoinHostPort(u.Hostname(), port)
-}
-func SSH(ctx context.Context, u *url.URL, p connections.Profile) (*ssh.Client, error) {
-	kh := p.KnownHosts
-	if kh == "" {
-		kh = "~/.ssh/known_hosts"
-	}
-	check, e := knownhosts.New(connections.HomePath(kh))
-	if e != nil {
-		return nil, fmt.Errorf("known_hosts: %w", e)
-	}
-	password, e := p.Secret()
-	if e != nil {
-		return nil, e
-	}
-	var methods []ssh.AuthMethod
-	if p.KeyFile != "" {
-		b, e := os.ReadFile(connections.HomePath(p.KeyFile))
-		if e != nil {
-			return nil, e
-		}
-		key, e := ssh.ParsePrivateKey(b)
-		if e != nil && password != "" {
-			key, e = ssh.ParsePrivateKeyWithPassphrase(b, []byte(password))
-		}
-		if e != nil {
-			return nil, e
-		}
-		methods = append(methods, ssh.PublicKeys(key))
-	}
-	if socket := os.Getenv("SSH_AUTH_SOCK"); socket != "" {
-		if a, e := net.DialTimeout("unix", socket, 3*time.Second); e == nil {
-			defer a.Close()
-			methods = append(methods, ssh.PublicKeysCallback(agent.NewClient(a).Signers))
-		}
-	}
-	if password != "" {
-		methods = append(methods, ssh.Password(password))
-	}
-	user := u.User.Username()
-	if user == "" {
-		user = os.Getenv("USER")
-	}
-	addr := address(u, "22")
-	d := net.Dialer{Timeout: 10 * time.Second}
-	raw, e := d.DialContext(ctx, "tcp", addr)
-	if e != nil {
-		return nil, e
-	}
-	stop := context.AfterFunc(ctx, func() { raw.Close() })
-	defer stop()
-	conn, ch, req, e := ssh.NewClientConn(idleConn{raw}, addr, &ssh.ClientConfig{User: user, Auth: methods, HostKeyCallback: check})
-	if e != nil {
-		raw.Close()
-		return nil, e
-	}
-	return ssh.NewClient(conn, ch, req), nil
 }
 
 type remote struct {
@@ -147,7 +88,7 @@ func Connect(ctx context.Context, u *url.URL, p connections.Profile) (filesystem
 		s, e := sftp.NewClient(c)
 		if e != nil {
 			c.Close()
-			return nil, nil, e
+			return nil, nil, fmt.Errorf("SSH authenticated, but the SFTP subsystem could not start: %w", e)
 		}
 		r.space = func(n string) (uint64, error) {
 			v, e := s.StatVFS(n)

@@ -162,10 +162,15 @@ func run(ctx context.Context, args []string) error {
 		}
 		return errors.Join(err, e)
 	case "connections discover":
+		configPath := f.String("config", "", "OpenSSH config file to import")
 		if e = f.Parse(args); e != nil {
 			return e
 		}
-		hosts := discovery.SSHProfiles()
+		settings, e := discovery.ReadSSHSettings(*configPath)
+		if e != nil {
+			return e
+		}
+		hosts := settings.Hosts
 		if *machine {
 			return printJSON(hosts)
 		}

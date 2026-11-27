@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity,
@@ -39,10 +39,13 @@ import {
   number,
   type Device,
   type Profile,
+  type SSHSettings,
   type Session,
   type Sample,
 } from "./model";
-import { Field, Studio } from "./Studio";
+import { ComparisonLab } from "./ComparisonLab";
+import { ProfileForm } from "./ProfileForm";
+import { Studio } from "./Studio";
 import { Plot, type Line } from "./Plot";
 import "./style.css";
 const nav = [
@@ -109,7 +112,11 @@ function App() {
   const [page, setPage] = useState<Page>("Mission Control"),
     [devices, setDevices] = useState<Device[]>([]),
     [profiles, setProfiles] = useState<Profile[]>([]),
-    [hosts, setHosts] = useState<Profile[]>([]),
+    [sshSettings, setSSHSettings] = useState<SSHSettings | null>(null),
+    [sshConfig, setSSHConfig] = useState(
+      () => localStorage.getItem("ssh-config") || "",
+    ),
+    [sshConfigError, setSSHConfigError] = useState(""),
     [hostSearch, setHostSearch] = useState(""),
     [hostChecks, setHostChecks] = useState<Record<string, HostCheck>>({}),
     [history, setHistory] = useState<Session[]>([]),
@@ -122,10 +129,12 @@ function App() {
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [detail, setDetail] = useState<Device | null>(null),
-    [selected, setSelected] = useState<Session[]>([]),
-    [profile, setProfile] = useState<Profile>(blank),
-    [secret, setSecret] = useState(""),
-    [showForm, setShowForm] = useState(false),
+    [comparisonIDs, setComparisonIDs] = useState<number[] | null>(null),
+    [deleting, setDeleting] = useState(false),
+    [editor, setEditor] = useState<{
+      profile: Profile;
+      editing: boolean;
+    } | null>(null),
     [format, setFormat] = useState("json"),
     [loading, setLoading] = useState(false),
     [online, setOnline] = useState(false),
@@ -139,12 +148,55 @@ function App() {
       fail(e);
     }
   };
+  const historyRevision = useRef(0);
   async function historyLoad() {
-    const list = await api().History();
-    setHistory(list);
-    const latest = list.find((r) => r.Status === "completed");
-    setLast(latest ? await api().Session(latest.ID) : null);
+    const revision = ++historyRevision.current;
+    try {
+      const list = await api().History();
+      if (revision !== historyRevision.current) return;
+      list.sort(
+        (a, b) => Date.parse(b.Started) - Date.parse(a.Started) || b.ID - a.ID,
+      );
+      setHistory(list);
+      const latest = list.find((r) => r.Status === "completed");
+      const full = latest ? await api().Session(latest.ID) : null;
+      if (revision === historyRevision.current) setLast(full);
+    } catch (err) {
+      if (revision === historyRevision.current) throw err;
+    }
   }
+  const deleteHistory = (ids: number[]) =>
+    act(async () => {
+      setDeleting(true);
+      try {
+        if (!(await api().DeleteSessions(ids))) return;
+        const removed = new Set(ids);
+        setHistory((rows) => rows.filter((r) => !removed.has(r.ID)));
+        setInspection((r) => (r && removed.has(r.ID) ? null : r));
+        setLast((r) => (r && removed.has(r.ID) ? null : r));
+        setComparisonIDs(
+          (current) => current?.filter((id) => !removed.has(id)) ?? null,
+        );
+        setNotice(
+          ids.length === 1
+            ? "Session #" + ids[0] + " deleted"
+            : ids.length + " sessions deleted",
+        );
+        await historyLoad();
+      } finally {
+        setDeleting(false);
+      }
+    });
+  const deleteReport = () =>
+    act(async () => {
+      setDeleting(true);
+      try {
+        const path = await api().DeleteExportedReport();
+        if (path) setNotice("Deleted " + path);
+      } finally {
+        setDeleting(false);
+      }
+    });
   async function refresh() {
     setLoading(true);
     try {
@@ -156,7 +208,6 @@ function App() {
       ]);
       setDevices(ds);
       setProfiles(ps);
-      setHosts((await a.DetectedHosts()) || []);
       setOnline(true);
     } finally {
       setLoading(false);
@@ -190,6 +241,29 @@ function App() {
     };
   }, []);
   useEffect(() => {
+    if (page !== "Connection Manager") return;
+    let current = true;
+    setSSHSettings(null);
+    setSSHConfigError("");
+    async function readConfig() {
+      try {
+        const data = await api().SSHSettings(sshConfig);
+        if (current) setSSHSettings(data);
+      } catch (err) {
+        if (current) setSSHConfigError(String(err));
+      }
+    }
+    void readConfig();
+    return () => {
+      current = false;
+    };
+  }, [page, sshConfig]);
+  function selectSSHConfig(path: string) {
+    if (path) localStorage.setItem("ssh-config", path);
+    else localStorage.removeItem("ssh-config");
+    setSSHConfig(path);
+  }
+  useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(""), 5000);
     return () => clearTimeout(t);
@@ -214,7 +288,11 @@ function App() {
         throw e;
       }
     });
-  const recorded = inspection ?? last;
+  const inspected =
+    inspection && history.some((r) => r.ID === inspection.ID)
+      ? inspection
+      : null;
+  const recorded = inspected ?? last;
   const displayedConfig = busy ? runningConfig : recorded?.Config;
   const shown = busy ? samples : (recorded?.Samples ?? []);
   const latest = shown.at(-1);
@@ -246,7 +324,7 @@ function App() {
   const matchesHost = (p: Profile) =>
     p.Name.toLowerCase().includes(query) ||
     p.Target.toLowerCase().includes(query);
-  const filteredHosts = hosts.filter(matchesHost);
+  const filteredHosts = (sshSettings?.Hosts || []).filter(matchesHost);
   const filteredProfiles = profiles.filter(matchesHost);
   async function checkHost(target: string) {
     const update = (status: HostCheck) =>
@@ -349,7 +427,23 @@ function App() {
             <Clock3 />
             Recorded sessions
           </h2>
-          <span className="count">{history.length}</span>
+          <div className="actions history-actions">
+            <span className="count">{history.length}</span>
+            {page === "History & Reports" && (
+              <>
+                <button onClick={deleteReport} disabled={deleting}>
+                  <Trash2 size={14} /> Delete exported report…
+                </button>
+                <button
+                  className="delete-action"
+                  onClick={() => deleteHistory(history.map((r) => r.ID))}
+                  disabled={deleting || !history.length}
+                >
+                  Clear history…
+                </button>
+              </>
+            )}
+          </div>
         </div>
         {!history.length ? (
           <p className="empty">
@@ -385,17 +479,30 @@ function App() {
                     <td>{number(r.Summary.Write)} MiB/s</td>
                     <td>{r.Status}</td>
                     <td>
-                      <button
-                        title="Inspect session"
-                        onClick={() =>
-                          act(async () => {
-                            setInspection(await api().Session(r.ID));
-                            go("History & Reports");
-                          })
-                        }
-                      >
-                        <ArrowUpRight size={15} />
-                      </button>
+                      <div className="actions">
+                        <button
+                          title="Inspect session"
+                          onClick={() =>
+                            act(async () => {
+                              setInspection(await api().Session(r.ID));
+                              go("History & Reports");
+                            })
+                          }
+                        >
+                          <ArrowUpRight size={15} />
+                        </button>
+                        {page === "History & Reports" && (
+                          <button
+                            className="delete-action"
+                            disabled={deleting}
+                            aria-label={`Delete session #${r.ID}`}
+                            title="Delete session"
+                            onClick={() => deleteHistory([r.ID])}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -535,7 +642,7 @@ function App() {
             ) : page === "Connection Manager" ? (
               <button
                 className="primary"
-                onClick={() => setShowForm(!showForm)}
+                onClick={() => setEditor({ profile: blank, editing: false })}
               >
                 <Plus size={16} /> Add profile
               </button>
@@ -809,67 +916,18 @@ function App() {
           {page === "History & Reports" && (
             <>
               {sessions()}
-              {inspection && summary(inspection)}
+              {inspected && summary(inspected)}
             </>
           )}
           {page === "Comparison Lab" && (
-            <>
-              <div className="panel form">
-                <h2>Select sessions</h2>
-                {!history.length && (
-                  <p className="empty">
-                    Run a benchmark to start a comparison.
-                  </p>
-                )}
-                <div className="checks">
-                  {history.map((r) => (
-                    <label key={r.ID}>
-                      <input
-                        type="checkbox"
-                        checked={selected.some((s) => s.ID === r.ID)}
-                        onChange={(e) => {
-                          if (!e.target.checked)
-                            setSelected((v) => v.filter((s) => s.ID !== r.ID));
-                          else
-                            act(async () => {
-                              const full = await api().Session(r.ID);
-                              setSelected((v) => [
-                                ...v.filter((s) => s.ID !== r.ID),
-                                full,
-                              ]);
-                            });
-                        }}
-                      />
-                      #{r.ID} · {r.Config.Target} · {r.Config.Mode} ·{" "}
-                      {bytes(r.Config.Size)} · {r.Scope}
-                    </label>
-                  ))}
-                </div>
-              </div>
-              {(["Read", "Write", "Latency", "IOPS"] as const).map((k) => (
-                <div key={k} className="panel">
-                  <div className="sectiontitle">
-                    <h2>{k}</h2>
-                  </div>
-                  <Plot
-                    group="compare"
-                    unit={
-                      k === "Latency" ? "ms" : k === "IOPS" ? "IOPS" : "MiB/s"
-                    }
-                    lines={selected.map((r, i) => ({
-                      name: "#" + r.ID,
-                      color: colors[i % colors.length],
-                      key: k,
-                      samples:
-                        r.Scope === "network only" &&
-                        (k === "Latency" || k === "IOPS")
-                          ? []
-                          : r.Samples || [],
-                    }))}
-                  />
-                </div>
-              ))}
-            </>
+            <ComparisonLab
+              history={history}
+              latest={last}
+              devices={devices}
+              ids={comparisonIDs}
+              select={setComparisonIDs}
+              colors={colors}
+            />
           )}
           {page === "Connection Manager" && (
             <>
@@ -889,102 +947,86 @@ function App() {
                   la hora corresponden a la última comprobación manual.
                 </small>
               </div>
-              {showForm && (
-                <form
-                  className="panel form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    act(async () => {
-                      await api().SaveProfile(profile, secret);
-                      setSecret("");
-                      setProfile(blank);
-                      setShowForm(false);
-                      setProfiles(await api().Profiles());
-                    });
+              {editor && (
+                <ProfileForm
+                  key={JSON.stringify([editor.editing, editor.profile])}
+                  initial={editor.profile}
+                  editing={editor.editing}
+                  defaultKey={sshSettings?.DefaultKey || ""}
+                  cancel={() => setEditor(null)}
+                  saved={async () => {
+                    setProfiles(await api().Profiles());
+                    setEditor(null);
                   }}
-                >
-                  <h2>New connection</h2>
-                  <div className="fields">
-                    {(
-                      [
-                        ["Name", "Profile name", "Lab storage"],
-                        [
-                          "Target",
-                          "Directory or connection URL",
-                          "sftp://user@server/data",
-                        ],
-                        [
-                          "KeyFile",
-                          "SSH private key path",
-                          "~/.ssh/id_ed25519",
-                        ],
-                        [
-                          "KnownHosts",
-                          "Known hosts file",
-                          "~/.ssh/known_hosts",
-                        ],
-                      ] as const
-                    ).map(([k, n, ph]) => (
-                      <Field key={k} title={n}>
-                        <input
-                          required={k === "Name" || k === "Target"}
-                          placeholder={ph}
-                          value={profile[k]}
-                          onChange={(e) =>
-                            setProfile({ ...profile, [k]: e.target.value })
-                          }
-                        />
-                      </Field>
-                    ))}
-                    <Field title="Password or key passphrase">
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        value={secret}
-                        onChange={(e) => setSecret(e.target.value)}
-                      />
-                      <small>
-                        Stored in the operating system credential store.
-                      </small>
-                    </Field>
-                  </div>
-                  <div className="formfoot">
-                    <span>SSH host keys must already be trusted.</span>
-                    <button className="primary">Save profile</button>
-                  </div>
-                </form>
+                />
               )}
-              {hosts.length > 0 && (
-                <div className="panel">
-                  <div className="sectiontitle">
-                    <h2>
-                      <Network />
-                      Configured SSH hosts
-                    </h2>
+              <div className="panel">
+                <div className="sectiontitle">
+                  <h2>
+                    <Network /> Configured SSH hosts
+                  </h2>
+                </div>
+                <div className="ssh-source">
+                  <div>
+                    <strong>SSH config</strong>
+                    <small>
+                      {sshConfig || sshSettings?.ConfigPath || "~/.ssh/config"}
+                    </small>
                   </div>
-                  {query && !filteredHosts.length && (
+                  {sshConfig && (
+                    <button onClick={() => selectSSHConfig("")}>
+                      Usar predeterminado
+                    </button>
+                  )}
+                  <button
+                    onClick={() =>
+                      act(async () => {
+                        const path = await api().BrowseSSHFile(
+                          "config",
+                          sshConfig || "~/.ssh/config",
+                        );
+                        if (path) selectSSHConfig(path);
+                      })
+                    }
+                  >
+                    <FolderOpen size={16} /> Elegir config
+                  </button>
+                </div>
+                {sshConfigError && (
+                  <p role="alert" className="alert">
+                    {sshConfigError}
+                  </p>
+                )}
+                {sshSettings && !sshSettings.Hosts.length && (
+                  <p className="empty">
+                    {sshSettings.ConfigPath
+                      ? "No hay hosts concretos para importar en este archivo."
+                      : "No se encontró ~/.ssh/config. Puedes elegir un archivo o añadir un perfil."}
+                  </p>
+                )}
+                {query &&
+                  !!sshSettings?.Hosts.length &&
+                  !filteredHosts.length && (
                     <p className="empty">Ningún host coincide.</p>
                   )}
-                  {filteredHosts.map((h, i) => (
-                    <div key={i} className="device">
-                      <Server size={17} />
-                      <span className="devname">
-                        <strong>{h.Name}</strong>
-                        <small>{h.Target}</small>
-                      </span>
-                      {hostStatus(h)}
-                      <button
-                        onClick={() => {
-                          setProfile(h);
-                          setShowForm(true);
-                        }}
-                      >
-                        Create profile
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+                {filteredHosts.map((h, i) => (
+                  <div key={i} className="device">
+                    <Server size={17} />
+                    <span className="devname">
+                      <strong>{h.Name}</strong>
+                      <small>{h.Target}</small>
+                    </span>
+                    {hostStatus(h)}
+                    <button
+                      onClick={() => {
+                        setEditor({ profile: h, editing: false });
+                      }}
+                    >
+                      Create profile
+                    </button>
+                  </div>
+                ))}
+              </div>
               <div className="panel">
                 <div className="sectiontitle">
                   <h2>
@@ -1009,6 +1051,13 @@ function App() {
                       <small>{p.Target}</small>
                     </span>
                     {hostStatus(p)}
+                    {/^(ssh|sftp):/i.test(p.Target) && (
+                      <button
+                        onClick={() => setEditor({ profile: p, editing: true })}
+                      >
+                        Edit SSH files
+                      </button>
+                    )}
                     <button
                       title="Use profile"
                       onClick={() => {

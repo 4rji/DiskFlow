@@ -19,7 +19,7 @@ The script asks which build you want. On macOS, choose universal (default), Appl
 
 ## First measurement
 
-Open Benchmark Studio, choose a writable directory and click **Run default test**. Disk Flow writes one 1 GiB temporary file sequentially in 4 MiB blocks, flushes it, then reads it back with OS cache bypass enabled. Each rate uses its own phase duration. The write rate includes the final flush. Device or server caches can still affect the result. **Customize settings** opens the individual controls. Live Performance displays incoming samples. History & Reports opens individual sessions and exports JSON, CSV or HTML. Comparison Lab overlays selected sessions and links chart pointers by elapsed time.
+Open Benchmark Studio, choose a writable directory and click **Run default test**. Disk Flow writes one 1 GiB temporary file sequentially in 4 MiB blocks, flushes it, then reads it back with OS cache bypass enabled. Each rate uses its own phase duration. The write rate includes the final flush. Device or server caches can still affect the result. **Customize settings** opens the individual controls. Live Performance displays incoming samples. History & Reports opens individual sessions and exports JSON, CSV or HTML. Comparison Lab opens with the latest completed run and lists sessions by start time, newest first. Collapse **Session history** to keep the synchronized charts in view. Disk Flow remembers the panel preference.
 
 ```sh
 ./bin/diskflow bench --target "$HOME" --size 100MB --block-size 1MB --verify
@@ -47,7 +47,7 @@ Use `--json` on list, history, compare and benchmark commands. Progress goes to 
 | `ssh://user@server/data` | Disk benchmark executed on the remote machine | Matching Disk Flow CLI in the remote noninteractive shell's PATH |
 | `iperf3://server:5201` | Network throughput | Local iperf3 client and an iperf3 server |
 
-Use Connection Manager to save profiles and search configured hosts and profiles by name or address. **Comprobar** makes one TCP connection to the selected remote service and displays the result with a timestamp. Searching and opening the manager do not initiate checks. Concrete host entries in the main OpenSSH config appear as suggestions. Edit the remote directory before saving. Connection discovery reads configuration locally. It does not probe servers for reachability. Proxies, jump hosts, wildcard expansion and OpenSSH Include processing are outside the native SSH profile model.
+Use Connection Manager to save profiles and search configured hosts and profiles by name or address. **Comprobar** makes one TCP connection to the selected remote service and displays the result with a timestamp. Searching and opening the manager do not initiate checks. The manager opens `~/.ssh/config` by default. **Elegir config** selects another local OpenSSH file and remembers it for the next visit. Choose **Create profile** on a host to import its address, user, port, first IdentityFile and single UserKnownHostsFile. You can set the remote directory before saving. Disk Flow applies matching Host defaults to concrete aliases. Import skips jump hosts and proxies and does not process Include or Match directives.
 
 ```sh
 diskflow connections discover
@@ -57,7 +57,9 @@ diskflow connections list --json
 diskflow connections remove lab
 ```
 
-The SSH client verifies the server against `~/.ssh/known_hosts` or the profile's known-hosts file. Trust the host through your normal SSH enrollment process first. Passwords and encrypted-key passphrases use macOS Keychain or Linux Secret Service. A headless Linux machine can use an SSH agent or a readable key. For CLI password enrollment, pipe the secret into `connections add --password-stdin`. The app rejects passwords embedded in target URLs.
+Use **Elegir** next to **SSH private key path** to select a private key. **Edit SSH files** updates the file paths on a saved SSH or SFTP profile. An empty key path looks for `id_ed25519`, `id_ecdsa` or `id_rsa` in `~/.ssh` in that order. An available SSH agent can also authenticate.
+
+The SSH client verifies the server against `~/.ssh/known_hosts` or the profile's known-hosts file. If verification fails, compare the presented SHA-256 fingerprint with the one obtained from the server console or its administrator before updating the trust file. A host key error occurs before user authentication and SFTP startup. Passwords and encrypted-key passphrases use macOS Keychain or Linux Secret Service. A headless Linux machine can use an SSH agent or a readable key. For CLI password enrollment, pipe the secret into `connections add --password-stdin`. The app rejects passwords embedded in target URLs.
 
 For a comparison across interfaces, run the same configuration against the local Thunderbolt path, SMB profile, mounted NFS directory and SFTP profile. Identify the backing device yourself. Select the resulting sessions in Comparison Lab. Record server load and cache state when interpreting the result.
 
@@ -73,6 +75,8 @@ For a comparison across interfaces, run the same configuration against the local
 - CPU and memory are host-wide percentages. Network utilization is aggregate interface traffic in MiB/s. SMART temperature needs a resolvable local disk, readable sensor and `smartctl`. Missing sensors return null. The iperf3 integration reports transfer intervals after the external client completes. Disk latency and IOPS do not apply to network-only tests.
 
 ## Data and verification
+
+In **History & Reports**, delete an individual session or use **Clear history** to remove the sessions listed when you clicked. Each action asks for confirmation. To remove an exported file, use **Delete exported report**, choose the JSON, CSV or HTML report and confirm its full path.
 
 Sessions and profiles live in `sessions.sqlite3` under the operating system user configuration directory in `Disk Flow`. Set `DISKFLOW_HOME` to isolate an installation or test. Every workload requires a directory, checks space, creates an exclusive random workspace and removes the files it created. Cleanup errors are reported. An abrupt power loss or forced process kill can leave a scratch directory behind.
 

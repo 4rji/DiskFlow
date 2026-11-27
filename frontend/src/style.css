@@ -933,3 +933,101 @@ td strong {
 .host-check .offline {
   color: #ff999b;
 }
+.ssh-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.ssh-source div {
+  flex: 1;
+  min-width: 0;
+}
+.ssh-source strong, .ssh-source small {
+  display: block;
+  font-size: 12px;
+}
+.ssh-source small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.comparison-toggle {
+  width: 100%;
+  justify-content: flex-start;
+  border: 0;
+  border-radius: 0;
+  padding: 16px 19px;
+  background: transparent;
+  font-size: 15px;
+}
+.comparison-toggle:focus-visible {
+  outline-offset: -3px;
+}
+.comparison-toggle span {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.comparison-toggle[aria-expanded="false"] svg:last-child {
+  transform: rotate(-90deg);
+}
+.comparison-history {
+  max-height: min(46vh, 440px);
+  border-top: 1px solid var(--line);
+}
+.comparison-history th {
+  position: sticky;
+  top: 0;
+  background: var(--card);
+  z-index: 1;
+}
+.comparison-history label {
+  cursor: pointer;
+}
+.comparison-history .rate-unit {
+  display: block;
+  color: #bbccc5;
+}
+.comparison-rate {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.comparison-history .compared {
+  background: #202a23;
+}
+.comparison-history input {
+  accent-color: var(--lime);
+}
+.comparison-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #e4f5d5;
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.comparison-target svg {
+  flex: none;
+  color: var(--lime);
+}
+.comparison .legend {
+  flex-wrap: wrap;
+}
+.comparison .legend span {
+  font-weight: 650;
+  color: #d5e5cb;
+}
+.comparison .legend b {
+  color: #c0cac8;
+  overflow-wrap: anywhere;
+}
+.delete-action {
+  color: #edb0ab;
+}
+.history-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}

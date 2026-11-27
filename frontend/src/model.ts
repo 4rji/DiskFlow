@@ -36,6 +36,11 @@ export type Profile = {
   KnownHosts: string;
   HasSecret: boolean;
 };
+export type SSHSettings = {
+  Hosts: Profile[];
+  DefaultKey: string;
+  ConfigPath: string;
+};
 export type Sample = {
   Phase?: "read" | "write";
   FinishedWrite?: number;
@@ -76,8 +81,15 @@ export interface API {
   Devices(): Promise<Device[]>;
   History(): Promise<Session[]>;
   Session(id: number): Promise<Session>;
+  DeleteSessions(ids: number[]): Promise<boolean>;
+  DeleteExportedReport(): Promise<string>;
   CheckHost(target: string): Promise<void>;
-  DetectedHosts(): Promise<Profile[] | null>;
+  SSHSettings(path: string): Promise<SSHSettings>;
+  BrowseSSHFile(
+    kind: "key" | "known_hosts" | "config",
+    current: string,
+  ): Promise<string>;
+  UpdateSSHFiles(p: Profile): Promise<void>;
   Profiles(): Promise<Profile[]>;
   SaveProfile(p: Profile, s: string): Promise<void>;
   RemoveProfile(n: string): Promise<void>;

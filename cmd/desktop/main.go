@@ -23,6 +23,9 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -39,16 +42,64 @@ type App struct {
 	done   chan struct{}
 }
 
-func (a *App) Devices() ([]discovery.Device, error)                   { return discovery.List(a.ctx) }
-func (a *App) History() ([]benchmark.Result, error)                   { return a.db.History() }
-func (a *App) Session(id int64) (benchmark.Result, error)             { return a.db.Get(id) }
-func (a *App) CheckHost(target string) error                          { return transport.CheckHost(a.ctx, target) }
-func (a *App) DetectedHosts() []connections.Profile                   { return discovery.SSHProfiles() }
+func (a *App) Devices() ([]discovery.Device, error)       { return discovery.List(a.ctx) }
+func (a *App) History() ([]benchmark.Result, error)       { return a.db.History() }
+func (a *App) Session(id int64) (benchmark.Result, error) { return a.db.Get(id) }
+func (a *App) confirmDelete(title, message string) (bool, error) {
+	// The Linux Wails backend passes the message as a GTK format string
+	// and uses the standard Yes/No buttons.
+	if runtime.GOOS == "linux" {
+		message = strings.ReplaceAll(message, "%", "%%")
+	}
+	answer, err := wr.MessageDialog(a.ctx, wr.MessageDialogOptions{
+		Type: wr.QuestionDialog, Title: title, Message: message, Buttons: []string{"Cancel", "Delete"},
+		DefaultButton: "Cancel", CancelButton: "Cancel",
+	})
+	return answer == "Delete" || answer == "Yes", err
+}
+func (a *App) DeleteSessions(ids []int64) (bool, error) {
+	if len(ids) == 0 {
+		return false, nil
+	}
+	target := fmt.Sprintf("%d sessions", len(ids))
+	if len(ids) == 1 {
+		target = fmt.Sprintf("session #%d", ids[0])
+	}
+	ok, err := a.confirmDelete("Delete from history?", "Permanently delete "+target+" and the associated measurements from local history?")
+	if err != nil || !ok {
+		return false, err
+	}
+	err = a.db.DeleteSessions(ids)
+	return err == nil, err
+}
+func (a *App) CheckHost(target string) error { return transport.CheckHost(a.ctx, target) }
+func (a *App) SSHSettings(path string) (discovery.SSHSettings, error) {
+	return discovery.ReadSSHSettings(path)
+}
+func (a *App) UpdateSSHFiles(p connections.Profile) error             { return a.db.UpdateSSHFiles(p) }
 func (a *App) Profiles() ([]connections.Profile, error)               { return a.db.Profiles() }
 func (a *App) SaveProfile(p connections.Profile, secret string) error { return a.db.Add(p, secret) }
 func (a *App) RemoveProfile(name string) error                        { return a.db.DeleteProfile(name) }
 func (a *App) Browse() (string, error) {
 	return wr.OpenDirectoryDialog(a.ctx, wr.OpenDialogOptions{Title: "Select benchmark directory"})
+}
+func (a *App) BrowseSSHFile(kind, current string) (string, error) {
+	titles := map[string]string{"config": "Choose SSH config", "key": "Choose SSH private key", "known_hosts": "Choose known hosts file"}
+	title, ok := titles[kind]
+	if !ok {
+		return "", fmt.Errorf("unknown SSH file type")
+	}
+	dir := connections.HomePath("~/.ssh")
+	if current != "" {
+		path := connections.HomePath(current)
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			dir = filepath.Dir(path)
+		}
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		dir, _ = os.UserHomeDir()
+	}
+	return wr.OpenFileDialog(a.ctx, wr.OpenDialogOptions{Title: title, DefaultDirectory: dir, ShowHiddenFiles: true})
 }
 func (a *App) Home() string { s, _ := os.UserHomeDir(); return s }
 func (a *App) Start(c benchmark.Config) error {
@@ -113,6 +164,22 @@ func (a *App) Export(id int64, format string) (string, error) {
 		os.Remove(p)
 	}
 	return p, e
+}
+func (a *App) DeleteExportedReport() (string, error) {
+	path, err := wr.OpenFileDialog(a.ctx, wr.OpenDialogOptions{
+		Title:   "Choose a Disk Flow report to delete",
+		Filters: []wr.FileFilter{{DisplayName: "Disk Flow reports", Pattern: "*.json;*.csv;*.html"}, {DisplayName: "All files", Pattern: "*"}},
+	})
+	if err != nil || path == "" {
+		return "", err
+	}
+	deleted, err := reports.DeleteExport(path, func(file string) (bool, error) {
+		return a.confirmDelete("Delete exported report?", "Permanently delete this file?\n\n"+file)
+	})
+	if !deleted {
+		return "", err
+	}
+	return path, nil
 }
 func main() {
 	db, e := database.Open()

@@ -16,6 +16,17 @@ type Profile struct {
 	HasSecret                         bool
 }
 
+// DefaultSSHKey checks conventional filenames without opening any key material.
+func DefaultSSHKey() string {
+	for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa"} {
+		path := "~/.ssh/" + name
+		if info, err := os.Stat(HomePath(path)); err == nil && info.Mode().IsRegular() {
+			return path
+		}
+	}
+	return ""
+}
+
 func Parse(target string) (*url.URL, error) {
 	if !strings.Contains(target, "://") {
 		if target == "" {

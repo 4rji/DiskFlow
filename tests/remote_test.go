@@ -2,7 +2,9 @@ package tests
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"diskflow/internal/benchmark"
 	"diskflow/internal/connections"
@@ -18,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -46,6 +49,17 @@ func server(t *testing.T, clientKey ssh.PublicKey) (string, string) {
 		return nil, nil
 	}}
 	cfg.AddHostKey(host)
+	// Like many OpenSSH servers, offer a second algorithm. The client only
+	// enrolled the ED25519 key, while Go normally prefers ECDSA over ED25519.
+	ec, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	alternate, e := ssh.NewSignerFromKey(ec)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg.AddHostKey(alternate)
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)
@@ -53,7 +67,8 @@ func server(t *testing.T, clientKey ssh.PublicKey) (string, string) {
 	t.Cleanup(func() { l.Close() })
 	addr := l.Addr().String()
 	known := filepath.Join(t.TempDir(), "known_hosts")
-	if e = os.WriteFile(known, []byte(knownhosts.Line([]string{addr}, host.PublicKey())+"\n"), 0600); e != nil {
+	hashed := knownhosts.HashHostname(knownhosts.Normalize(addr))
+	if e = os.WriteFile(known, []byte(hashed+" "+string(ssh.MarshalAuthorizedKey(host.PublicKey()))), 0600); e != nil {
 		t.Fatal(e)
 	}
 	go func() {
@@ -116,8 +131,14 @@ func server(t *testing.T, clientKey ssh.PublicKey) (string, string) {
 	return addr, known
 }
 func TestRemoteTransports(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SSH_AUTH_SOCK", "")
 	key, sign := sshKey(t)
-	keyFile := filepath.Join(t.TempDir(), "key")
+	sshDir := filepath.Join(os.Getenv("HOME"), ".ssh")
+	if e := os.Mkdir(sshDir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	keyFile := filepath.Join(sshDir, "id_ed25519")
 	b, e := ssh.MarshalPrivateKey(key, "test")
 	if e != nil {
 		t.Fatal(e)
@@ -137,6 +158,9 @@ func TestRemoteTransports(t *testing.T) {
 		t.Run(proto, func(t *testing.T) {
 			u := url.URL{Scheme: proto, Host: addr, Path: dir, User: url.User("tester")}
 			p := connections.Profile{Name: proto, Target: u.String(), KeyFile: keyFile, KnownHosts: known}
+			if proto == "sftp" {
+				p.KeyFile = "" // Exercise automatic identity discovery.
+			}
 			if e := db.Add(p, ""); e != nil {
 				t.Fatal(e)
 			}
@@ -175,11 +199,25 @@ func TestRemoteTransports(t *testing.T) {
 	}
 	// Replace the trusted server key and check the client fails closed.
 	_, other := sshKey(t)
-	os.WriteFile(known, []byte(knownhosts.Line([]string{addr}, other.PublicKey())+"\n"), 0600)
 	c := benchmark.Default()
 	c.Target = "@sftp"
-	if _, e := (service.Service{Store: db}).Run(t.Context(), c, nil, nil); e == nil {
-		t.Fatal("host key mismatch accepted")
+	for _, tc := range []struct{ name, entry, want string }{
+		{"changed", knownhosts.Line([]string{addr}, other.PublicKey()) + "\n", "key mismatch"},
+		{"unknown", "", "key is unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if e := os.WriteFile(known, []byte(tc.entry), 0600); e != nil {
+				t.Fatal(e)
+			}
+			r, e := (service.Service{Store: db}).Run(t.Context(), c, nil, nil)
+			if e == nil || r.Status != "failed" || !strings.Contains(r.Error, tc.want) || !strings.Contains(r.Error, "SHA256:") {
+				t.Fatalf("expected host verification failure with fingerprint, got %v", e)
+			}
+			got, e := os.ReadFile(known)
+			if e != nil || string(got) != tc.entry {
+				t.Fatal("known_hosts was modified", e)
+			}
+		})
 	}
 }
 func TestNativeSMB(t *testing.T) {
