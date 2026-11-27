@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"diskflow/internal/connections"
+	"diskflow/internal/filesystem"
 	"errors"
 	"fmt"
 	smb "github.com/hirochachacha/go-smb2"
@@ -95,14 +96,14 @@ type remote struct {
 	base              string
 	space             func(string) (uint64, error)
 	mkdir             func(string) error
-	open              func(string, int) (File, error)
+	open              func(string, int) (filesystem.File, error)
 	remove, removeDir func(string) error
 	close             func() error
 }
 
 func (r *remote) Direct() bool               { return false }
 func (r *remote) Available() (uint64, error) { return r.space(r.base) }
-func (r *remote) Workspace() (Workspace, error) {
+func (r *remote) Workspace() (filesystem.Workspace, error) {
 	dir := path.Join(r.base, ID())
 	if e := r.mkdir(dir); e != nil {
 		return nil, e
@@ -115,13 +116,13 @@ type remoteWork struct {
 	dir string
 }
 
-func (w *remoteWork) Create(n string, d bool) (File, error) {
+func (w *remoteWork) Create(n string, d bool) (filesystem.File, error) {
 	if d {
 		return nil, fmt.Errorf("direct I/O unavailable")
 	}
 	return w.open(path.Join(w.dir, n), os.O_RDWR|os.O_CREATE|os.O_EXCL)
 }
-func (w *remoteWork) Open(n string, d bool) (File, error) {
+func (w *remoteWork) Open(n string, d bool) (filesystem.File, error) {
 	if d {
 		return nil, fmt.Errorf("direct I/O unavailable")
 	}
@@ -129,7 +130,7 @@ func (w *remoteWork) Open(n string, d bool) (File, error) {
 }
 func (w *remoteWork) Remove(n string) error { return w.remove(path.Join(w.dir, n)) }
 func (w *remoteWork) Close() error          { return w.removeDir(w.dir) }
-func Connect(ctx context.Context, u *url.URL, p connections.Profile) (Storage, func() error, error) {
+func Connect(ctx context.Context, u *url.URL, p connections.Profile) (filesystem.Storage, func() error, error) {
 	if u.Scheme == "file" {
 		return Local(u.Path), func() error { return nil }, nil
 	}
@@ -159,7 +160,7 @@ func Connect(ctx context.Context, u *url.URL, p connections.Profile) (Storage, f
 			return v.Frsize * v.Bavail, nil
 		}
 		r.mkdir = s.Mkdir
-		r.open = func(n string, f int) (File, error) { return s.OpenFile(n, f) }
+		r.open = func(n string, f int) (filesystem.File, error) { return s.OpenFile(n, f) }
 		r.remove = s.Remove
 		r.removeDir = s.RemoveDirectory
 		r.close = func() error { return errors.Join(s.Close(), c.Close()) }
@@ -198,10 +199,18 @@ func Connect(ctx context.Context, u *url.URL, p connections.Profile) (Storage, f
 			return v.AvailableBlockCount() * v.BlockSize() * v.FragmentSize(), nil
 		}
 		r.mkdir = func(n string) error { return fs.Mkdir(n, 0700) }
-		r.open = func(n string, flag int) (File, error) { return fs.OpenFile(n, flag, 0600) }
+		r.open = func(n string, flag int) (filesystem.File, error) { return fs.OpenFile(n, flag, 0600) }
 		r.remove = fs.Remove
 		r.removeDir = fs.Remove
-		r.close = func() error { return errors.Join(fs.Umount(), s.Logoff(), raw.Close()) }
+		r.close = func() error {
+			protocolErr := errors.Join(fs.Umount(), s.Logoff())
+			closeErr := raw.Close()
+			// Some servers close the transport as soon as they acknowledge logoff.
+			if errors.Is(closeErr, net.ErrClosed) {
+				closeErr = nil
+			}
+			return errors.Join(protocolErr, closeErr)
+		}
 	default:
 		return nil, nil, fmt.Errorf("invalid storage protocol")
 	}

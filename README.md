@@ -1,0 +1,85 @@
+# Disk Flow
+
+**Measure everything. Bottleneck nothing.**
+
+Disk Flow benchmarks directories and file transfers on macOS and Linux. Its Wails desktop app and standalone Go CLI share the same engine, connection profiles and SQLite session history.
+
+## Build and run
+
+Use the Go version in `go.mod`, Node.js 24.12 or newer, npm, and Wails CLI v2.13.0. Install Xcode Command Line Tools on macOS. On Ubuntu 24.04 install `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev`. The Linux desktop build uses WebKitGTK 4.1. The CLI builds independently of the web frontend and system webview.
+
+```sh
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
+make cli
+./bin/diskflow devices list
+make desktop
+```
+
+The macOS bundle is `cmd/desktop/build/bin/Disk Flow.app`. Linux produces a desktop executable in the same directory. On macOS, `make desktop WAILS_FLAGS='-platform darwin/universal'` builds a combined Apple Silicon and Intel app. The local macOS build uses ad hoc signing.
+
+## First measurement
+
+Open Benchmark Studio, choose a writable directory and select the workload. Live Performance displays incoming samples. History & Reports opens individual sessions and exports JSON, CSV or HTML. Comparison Lab overlays selected sessions and links chart pointers by elapsed time.
+
+```sh
+./bin/diskflow bench --target "$HOME" --size 100MB --block-size 1MB --verify
+./bin/diskflow bench --target /Volumes/RAID --size 10GB --direction read
+./bin/diskflow bench --target /mnt/nas --size 5GB --mode sequential
+./bin/diskflow bench --target /mnt/storage --mode random --block-size 4KB --threads 8
+./bin/diskflow bench --target /mnt/storage --direct --sync --duration 60s
+./bin/diskflow bench --target /mnt/storage --mode mixed --read-percent 70 --iterations 3
+./bin/diskflow bench --target /mnt/storage --mode small-files
+./bin/diskflow history
+./bin/diskflow compare --sessions 1,2,3
+./bin/diskflow report --session 1 --format html > session-1.html
+```
+
+Use `--json` on list, history, compare and benchmark commands. Progress goes to stderr. Ctrl-C cancels a run and waits for cleanup. `diskflow bench --help` lists all configuration flags. CLI size suffixes KB, MB and GB use binary multiples, as do KiB, MiB and GiB. A bare integer is bytes.
+
+## Connection methods
+
+| Target | Measurement | Prerequisites |
+| --- | --- | --- |
+| Local directory | Host filesystem I/O | Writable directory |
+| Mounted SMB or NFS path | I/O through the OS filesystem client | A share already mounted by the OS |
+| `smb://user@server/share/folder` | End-to-end SMB2/3 file transfer | NTLM credentials and writable share |
+| `sftp://user@server/data` | End-to-end SFTP transfer | Trusted SSH host and server support for statvfs |
+| `ssh://user@server/data` | Disk benchmark executed on the remote machine | Matching Disk Flow CLI in the remote noninteractive shell's PATH |
+| `iperf3://server:5201` | Network throughput | Local iperf3 client and an iperf3 server |
+
+Use Connection Manager to save profiles. Concrete host entries in the main OpenSSH config appear as suggestions. Edit the remote directory before saving. Connection discovery reads configuration locally. It does not probe servers for reachability. Proxies, jump hosts, wildcard expansion and OpenSSH Include processing are outside the native SSH profile model.
+
+```sh
+diskflow connections discover
+diskflow connections add --name lab --target sftp://analyst@nas/data --key ~/.ssh/id_ed25519
+diskflow bench --target @lab --size 1GB
+diskflow connections list --json
+diskflow connections remove lab
+```
+
+The SSH client verifies the server against `~/.ssh/known_hosts` or the profile's known-hosts file. Trust the host through your normal SSH enrollment process first. Passwords and encrypted-key passphrases use macOS Keychain or Linux Secret Service. A headless Linux machine can use an SSH agent or a readable key. For CLI password enrollment, pipe the secret into `connections add --password-stdin`. The app rejects passwords embedded in target URLs.
+
+For a comparison across interfaces, run the same configuration against the local Thunderbolt path, SMB profile, mounted NFS directory and SFTP profile. Identify the backing device yourself. Select the resulting sessions in Comparison Lab. Record server load and cache state when interpreting the result.
+
+## How to interpret the numbers
+
+- A file-size run issues a working set's worth of operations per iteration across all workers. Each worker owns separate files. Concurrent mode defaults to four workers in the CLI. Small-file mode uses one file per block and times open, transfer and close. Sustained mode defaults to 60 seconds per iteration. A duration repeats operations within the selected working set.
+- Sequential operations advance through each file. Random and mixed workloads select offsets with replacement. Read benchmarks initialize real data before the clock starts. Mixed runs choose read or write according to the configured probability.
+- Buffered writes measure completion at the filesystem API. Direct mode requests `F_NOCACHE` on macOS or `O_DIRECT` on Linux. Direct file offsets, lengths and memory addresses are 4096-byte aligned. A rejected open or I/O request fails the session. The application never retries a rejected direct request in buffered mode.
+- `--sync` includes a sync call after every completed write. SFTP requires the server's fsync extension for this option. Device firmware, server caches and physical power-loss guarantees remain properties of the underlying system.
+- Latency measures each I/O operation and includes any requested sync. P50, P95 and P99 use a bounded histogram with 16 subdivisions per power of two. Read/write rates use actual completed bytes over aggregate elapsed time. Workload scheduling and payload generation contribute to that elapsed time. Samples use a monotonic clock. Long sessions retain the most recent 4096 samples plus whole-session summary statistics.
+- Incompressible mode generates a per-run AES counter stream keyed by logical block address. Compressible mode writes zeros. Files are populated with actual writes. Storage compression, deduplication and zero detection can change physical allocation. SHA-256 verification rereads logical contents after measurement. Buffered reads can benefit from the OS cache, including pages populated during preparation.
+- These transports perform synchronous operations with queue depth one per worker. Increase workers for more outstanding operations. Native SFTP and SMB explicitly reject direct mode. Pause applies to measured file operations at operation boundaries. SSH worker and iperf3 sessions support cancellation.
+- CPU and memory are host-wide percentages. Network utilization is aggregate interface traffic in MiB/s. SMART temperature needs a resolvable local disk, readable sensor and `smartctl`. Missing sensors return null. The iperf3 integration reports transfer intervals after the external client completes. Disk latency and IOPS do not apply to network-only tests.
+
+## Data and verification
+
+Sessions and profiles live in `sessions.sqlite3` under the operating system user configuration directory in `Disk Flow`. Set `DISKFLOW_HOME` to isolate an installation or test. Every workload requires a directory, checks space, creates an exclusive random workspace and removes the files it created. Cleanup errors are reported. An abrupt power loss or forced process kill can leave a scratch directory behind.
+
+```sh
+make test smoke
+```
+
+The tests cover workload accounting, data verification, capacity checks, direct I/O, cancellation, preserving existing files, credentialed SSH/SFTP transport, host-key mismatch and reports. The loopback network test runs when iperf3 is installed. CI provisions a temporary Samba share on Linux. The workflow builds native CLI and desktop artifacts for macOS and Linux on ARM64 and AMD64.
+
+[Architecture](docs/architecture.md) · [Implementation and verification record](docs/verification.md)

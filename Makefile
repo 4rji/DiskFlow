@@ -10,6 +10,10 @@ cli:
 	go build -trimpath -o bin/diskflow ./cmd/diskflow
 frontend:
 	cd frontend && npm ci && npm run build
+ifeq ($(HOST_OS),darwin)
+desktop: export CGO_CFLAGS := $(CGO_CFLAGS) -mmacosx-version-min=13.0
+desktop: export CGO_LDFLAGS := $(CGO_LDFLAGS) -mmacosx-version-min=13.0
+endif
 desktop: frontend
 	cd cmd/desktop && $(WAILS) build -skipbindings -tags $(WAILS_TAGS) $(WAILS_FLAGS)
 test:

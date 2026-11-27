@@ -3,31 +3,14 @@ package transport
 
 import (
 	"crypto/rand"
+	"diskflow/internal/filesystem"
 	"encoding/hex"
 	"fmt"
 	"golang.org/x/sys/unix"
-	"io"
 	"os"
 	"path/filepath"
 )
 
-type File interface {
-	io.ReaderAt
-	io.WriterAt
-	io.Closer
-	Sync() error
-}
-type Workspace interface {
-	Create(string, bool) (File, error)
-	Open(string, bool) (File, error)
-	Remove(string) error
-	Close() error
-}
-type Storage interface {
-	Available() (uint64, error)
-	Workspace() (Workspace, error)
-	Direct() bool
-}
 type Local string
 
 func (l Local) Direct() bool { return true }
@@ -56,7 +39,7 @@ type localWork struct {
 	name   string
 }
 
-func (l Local) Workspace() (Workspace, error) {
+func (l Local) Workspace() (filesystem.Workspace, error) {
 	p, e := os.OpenRoot(string(l))
 	if e != nil {
 		return nil, e
@@ -74,7 +57,7 @@ func (l Local) Workspace() (Workspace, error) {
 	}
 	return &localWork{r, p, n}, nil
 }
-func (w *localWork) Create(n string, d bool) (File, error) {
+func (w *localWork) Create(n string, d bool) (filesystem.File, error) {
 	if filepath.Base(n) != n {
 		return nil, fmt.Errorf("invalid filename")
 	}
@@ -87,4 +70,6 @@ func (w *localWork) Close() error {
 	return w.parent.Remove(w.name)
 }
 
-func (w *localWork) Open(n string, d bool) (File, error) { return openLocal(w.root, n, d, 0) }
+func (w *localWork) Open(n string, d bool) (filesystem.File, error) {
+	return openLocal(w.root, n, d, 0)
+}

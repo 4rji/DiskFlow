@@ -2,7 +2,7 @@ package benchmark
 
 import (
 	"context"
-	"diskflow/internal/transport"
+	"diskflow/internal/filesystem"
 	"fmt"
 	"math"
 	"math/bits"
@@ -70,7 +70,7 @@ type Result struct {
 	Verified             bool
 }
 type Engine interface {
-	Run(context.Context, transport.Storage, Config, func(*Sample)) (Result, error)
+	Run(context.Context, filesystem.Storage, Config, func(*Sample)) (Result, error)
 }
 
 // Histogram uses 16 sub-buckets per power of two, with nanosecond precision at the low end.

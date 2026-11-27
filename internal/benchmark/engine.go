@@ -15,7 +15,7 @@ import (
 	"time"
 	"unsafe"
 
-	"diskflow/internal/transport"
+	"diskflow/internal/filesystem"
 )
 
 // Gate accounts for pause time separately from the workload clock.
@@ -64,16 +64,16 @@ func (g *Gate) wait(ctx context.Context) error {
 type Runner struct{ Gate *Gate }
 type worker struct {
 	c            Config
-	ws           transport.Workspace
+	ws           filesystem.Workspace
 	index        int
 	first, count int64
 	data         []byte
 	cipher       cipher.Block
 	files        []string
-	file         transport.File
+	file         filesystem.File
 }
 
-func newWorker(c Config, ws transport.Workspace, i int, key []byte) *worker {
+func newWorker(c Config, ws filesystem.Workspace, i int, key []byte) *worker {
 	raw := make([]byte, int(c.Block)+4095)
 	addr := uintptr(unsafe.Pointer(&raw[0]))
 	skip := int((-addr) & 4095)
@@ -136,14 +136,14 @@ func (w *worker) prepare(ctx context.Context) error {
 	}
 	return nil
 }
-func write(f transport.File, b []byte, off int64) error {
+func write(f filesystem.File, b []byte, off int64) error {
 	n, e := f.WriteAt(b, off)
 	if e == nil && n != len(b) {
 		return fmt.Errorf("short write")
 	}
 	return e
 }
-func read(f transport.File, b []byte, off int64) error {
+func read(f filesystem.File, b []byte, off int64) error {
 	n, e := f.ReadAt(b, off)
 	if e == nil && n != len(b) {
 		return fmt.Errorf("short read")
@@ -220,7 +220,7 @@ func parallel(ctx context.Context, workers []*worker, fn func(context.Context, *
 	wg.Wait()
 	return first
 }
-func (r Runner) Run(ctx context.Context, store transport.Storage, c Config, emit func(*Sample)) (res Result, err error) {
+func (r Runner) Run(ctx context.Context, store filesystem.Storage, c Config, emit func(*Sample)) (res Result, err error) {
 	res = Result{Config: c, Started: time.Now().UTC(), Scope: "filesystem", Status: "completed", Samples: []Sample{}}
 	defer func() {
 		if err != nil {
@@ -269,9 +269,13 @@ func (r Runner) Run(ctx context.Context, store transport.Storage, c Config, emit
 	}
 	start := gate.clock()
 	var m counters
-	done := make(chan error, 1)
+	type completion struct {
+		elapsed float64
+		err     error
+	}
+	done := make(chan completion, 1)
 	go func() {
-		done <- parallel(ctx, workers, func(ctx context.Context, w *worker) error {
+		runErr := parallel(ctx, workers, func(ctx context.Context, w *worker) error {
 			for iter := 0; iter < c.Iterations; iter++ {
 				begin := gate.clock()
 				for i := int64(0); ; i++ {
@@ -300,12 +304,14 @@ func (r Runner) Run(ctx context.Context, store transport.Storage, c Config, emit
 			}
 			return nil
 		})
+		done <- completion{gate.clock().Sub(start).Seconds(), runErr}
 	}()
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	var last Summary
-	sample := func(final bool) {
-		s := m.snapshot(gate.clock().Sub(start).Seconds())
+	sample := func(final bool, elapsed float64) {
+		s := m.snapshot(elapsed)
+		res.Summary = s
 		dt := s.Seconds - last.Seconds
 		if dt <= 0 {
 			return
@@ -329,17 +335,17 @@ func (r Runner) Run(ctx context.Context, store transport.Storage, c Config, emit
 			emit(&v)
 		}
 		res.Samples = append(res.Samples, v)
-		res.Summary = s
 		last = s
 	}
 loop:
 	for {
 		select {
-		case err = <-done:
-			sample(true)
+		case end := <-done:
+			err = end.err
+			sample(true, end.elapsed)
 			break loop
 		case <-tick.C:
-			sample(false)
+			sample(false, gate.clock().Sub(start).Seconds())
 		}
 	}
 	if err == nil && c.Verify {

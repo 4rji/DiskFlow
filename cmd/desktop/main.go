@@ -36,6 +36,7 @@ type App struct {
 func (a *App) Devices() ([]discovery.Device, error)                   { return discovery.List(a.ctx) }
 func (a *App) History() ([]benchmark.Result, error)                   { return a.db.History() }
 func (a *App) Session(id int64) (benchmark.Result, error)             { return a.db.Get(id) }
+func (a *App) DetectedHosts() []connections.Profile                   { return discovery.SSHProfiles() }
 func (a *App) Profiles() ([]connections.Profile, error)               { return a.db.Profiles() }
 func (a *App) SaveProfile(p connections.Profile, secret string) error { return a.db.Add(p, secret) }
 func (a *App) RemoveProfile(name string) error                        { return a.db.DeleteProfile(name) }

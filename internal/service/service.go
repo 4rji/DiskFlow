@@ -7,6 +7,7 @@ import (
 	"diskflow/internal/connections"
 	"diskflow/internal/database"
 	"diskflow/internal/discovery"
+	"diskflow/internal/filesystem"
 	"diskflow/internal/telemetry"
 	"diskflow/internal/transport"
 	"encoding/json"
@@ -79,7 +80,7 @@ func (s Service) Run(ctx context.Context, c benchmark.Config, g *benchmark.Gate,
 				thermal = telemetry.MonitorDisk(monitor, d)
 			}
 		}
-		var st transport.Storage
+		var st filesystem.Storage
 		var closeFn func() error
 		st, closeFn, e = transport.Connect(ctx, u, p)
 		if e == nil {
@@ -172,11 +173,17 @@ func runSSH(ctx context.Context, u *url.URL, p connections.Profile, c benchmark.
 	return result, nil
 }
 func iperf(ctx context.Context, u *url.URL, r *benchmark.Result, emit func(*benchmark.Sample)) error {
+	if r.Config.Direct || r.Config.Durable || r.Config.Verify || r.Config.Compressible || r.Config.Mode != "sequential" || r.Config.Iterations != 1 {
+		return fmt.Errorf("iperf3 accepts network stream count, direction and duration; storage workload options are unsupported")
+	}
+	if r.Config.Seconds != float64(int(r.Config.Seconds)) {
+		return fmt.Errorf("iperf3 duration must be a whole number of seconds")
+	}
 	seconds := int(r.Config.Seconds)
 	if seconds == 0 {
 		seconds = 10
 	}
-	args := []string{"-c", u.Hostname(), "-J", "-t", strconv.Itoa(seconds)}
+	args := []string{"-c", u.Hostname(), "-J", "-t", strconv.Itoa(seconds), "-P", strconv.Itoa(r.Config.Threads)}
 	if port := u.Port(); port != "" {
 		args = append(args, "-p", port)
 	}

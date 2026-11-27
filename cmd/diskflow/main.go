@@ -9,8 +9,7 @@ import (
 	"diskflow/internal/discovery"
 	"diskflow/internal/reports"
 	"diskflow/internal/service"
-	"diskflow/internal/telemetry"
-	"diskflow/internal/transport"
+
 	"encoding/json"
 	"errors"
 	"flag"
@@ -28,6 +27,7 @@ const help = `Disk Flow — Measure everything. Bottleneck nothing.
 
 diskflow devices list [--json]
 diskflow connections list [--json]
+diskflow connections discover [--json]
 diskflow connections add --name NAME --target PATH_OR_URL [--key FILE] [--known-hosts FILE] [--password-stdin]
 diskflow connections remove NAME
 diskflow bench --target PATH_OR_URL_OR_@PROFILE [--help]
@@ -61,28 +61,6 @@ func show(rs []benchmark.Result) error {
 	}
 	return t.Flush()
 }
-func worker(ctx context.Context) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var c benchmark.Config
-	dec := json.NewDecoder(os.Stdin)
-	if e := dec.Decode(&c); e != nil {
-		return e
-	}
-	go func() { io.Copy(io.Discard, os.Stdin); cancel() }()
-	host := &telemetry.Host{}
-	host.Sample(ctx, &benchmark.Sample{})
-	r, e := (benchmark.Runner{}).Run(ctx, transport.Local(c.Target), c, func(v *benchmark.Sample) {
-		host.Sample(ctx, v)
-		if printJSON(service.Event{Sample: v}) != nil {
-			cancel()
-		}
-	})
-	if x := printJSON(service.Event{Result: &r}); x != nil {
-		return x
-	}
-	return e
-}
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		fmt.Println(help)
@@ -90,7 +68,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	cmd, args := args[0], args[1:]
 	if cmd == "worker" {
-		return worker(ctx)
+		return service.Worker(ctx, os.Stdin, os.Stdout)
 	}
 	f := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	machine := f.Bool("json", false, "machine-readable JSON")
@@ -183,6 +161,20 @@ func run(ctx context.Context, args []string) error {
 			}
 		}
 		return errors.Join(err, e)
+	case "connections discover":
+		if e = f.Parse(args); e != nil {
+			return e
+		}
+		hosts := discovery.SSHProfiles()
+		if *machine {
+			return printJSON(hosts)
+		}
+		t := table()
+		fmt.Fprintln(t, "CONFIGURED HOST\tSFTP ENDPOINT")
+		for _, h := range hosts {
+			fmt.Fprintf(t, "%s\t%s\n", h.Name, h.Target)
+		}
+		return t.Flush()
 	case "connections list":
 		if e = f.Parse(args); e != nil {
 			return e
