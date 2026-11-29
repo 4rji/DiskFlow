@@ -40,6 +40,21 @@ while :; do
     break
 done
 
+if ! command -v wails >/dev/null 2>&1; then
+    go_bin=$(go env GOBIN)
+    if [ -z "$go_bin" ]; then
+        go_path=$(go env GOPATH)
+        go_bin=${go_path%%:*}/bin
+    fi
+    PATH="$go_bin:$PATH"
+    export PATH
+    if ! command -v wails >/dev/null 2>&1; then
+        version=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)
+        printf 'Instalando Wails %s…\n' "$version"
+        go install "github.com/wailsapp/wails/v2/cmd/wails@$version"
+    fi
+fi
+
 make desktop "WAILS_FLAGS=-platform $target"
 printf '\n✓  Disk Flow (%s)\n   %s\n\n' "$target" "$app"
 while :; do
